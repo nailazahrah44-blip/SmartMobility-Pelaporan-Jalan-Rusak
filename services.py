@@ -1,87 +1,81 @@
-"""Logika aplikasi: pembuatan ID, pencarian, sorting, filter, dan agregasi."""
-from models import Laporan
-from validation import validasi_laporan
+"""Logika pengolahan data: ID, searching, sorting, filter, dan agregasi."""
+from datetime import datetime
 
-class LayananLaporan:
-    """Mengelola data laporan tanpa bergantung pada tampilan UI."""
-    def __init__(self, storage):
-        self.storage = storage
+def buat_id_laporan(reports):
+    """Membuat ID laporan berikutnya berdasarkan ID terbesar yang tersedia."""
+    angka = []
+    for report in reports:
+        try:
+            angka.append(int(report.id_laporan.replace("SM-", "")))
+        except (ValueError, AttributeError):
+            continue
+    return f"SM-{(max(angka, default=0) + 1):03d}"
 
-    def semua_laporan(self):
-        """Mengambil data terbaru dari file."""
-        return self.storage.muat_semua()
+def linear_search(reports, keyword, field="all"):
+    """Mencari data dengan Linear Search berdasarkan kata kunci."""
+    keyword = str(keyword).strip().lower()
+    if not keyword:
+        return list(reports)
 
-    def buat_laporan(self, nama, email, kategori, lokasi, deskripsi):
-        """Validasi dan menyimpan laporan baru."""
-        validasi_laporan(nama, email, kategori, lokasi, deskripsi)
-        data = self.storage.muat_semua()
-        nomor = max((int(x.id_laporan[3:]) for x in data
-                     if x.id_laporan.startswith("SM-") and x.id_laporan[3:].isdigit()),
-                    default=0) + 1
-        laporan = Laporan(f"SM-{nomor:04d}", nama.strip(), email.strip(),
-                          kategori, lokasi.strip(), deskripsi.strip())
-        self.storage.tambah(laporan)
-        return laporan
+    hasil = []
+    for report in reports:
+        data = report.to_dict()
+        nilai = [data.get(field, "")] if field != "all" else list(data.values())
+        if any(keyword in str(item).lower() for item in nilai):
+            hasil.append(report)
+    return hasil
 
-    def cari_laporan(self, kata_kunci):
-        """Linear search pada ID, nama, kategori, dan lokasi."""
-        keyword = kata_kunci.strip().lower()
-        data = self.storage.muat_semua()
-        if not keyword:
-            return data
+def merge_sort(reports, key="id", descending=False):
+    """Mengurutkan laporan menggunakan algoritma Merge Sort."""
+    data = list(reports)
+
+    def nilai(report):
+        value = report.to_dict().get(key, "")
+        if key == "id":
+            try:
+                return int(str(value).replace("SM-", ""))
+            except ValueError:
+                return 0
+        return str(value).lower()
+
+    def gabung_kiri_kanan(kiri, kanan):
         hasil = []
-        for item in data:
-            kolom = (item.id_laporan, item.nama_pelapor, item.kategori, item.lokasi)
-            if any(keyword in str(nilai).lower() for nilai in kolom):
-                hasil.append(item)
-        return hasil
-
-    @staticmethod
-    def merge_sort(data, key="tanggal", reverse=False):
-        """Mengurutkan data memakai algoritma Merge Sort."""
-        if len(data) <= 1:
-            return list(data)
-        tengah = len(data) // 2
-        kiri = LayananLaporan.merge_sort(data[:tengah], key, reverse)
-        kanan = LayananLaporan.merge_sort(data[tengah:], key, reverse)
-        hasil, i, j = [], 0, 0
+        i = j = 0
         while i < len(kiri) and j < len(kanan):
-            a = str(getattr(kiri[i], key, "")).lower()
-            b = str(getattr(kanan[j], key, "")).lower()
-            ambil_kiri = a >= b if reverse else a <= b
-            if ambil_kiri:
+            kondisi = nilai(kiri[i]) <= nilai(kanan[j])
+            if kondisi:
                 hasil.append(kiri[i]); i += 1
             else:
                 hasil.append(kanan[j]); j += 1
         return hasil + kiri[i:] + kanan[j:]
 
-    def filter_laporan(self, **kwargs):
-        """Menerima filter fleksibel, misalnya status='Menunggu'."""
-        data = self.storage.muat_semua()
-        for atribut, nilai in kwargs.items():
-            if nilai not in (None, ""):
-                data = [x for x in data
-                        if str(getattr(x, atribut, "")).lower() == str(nilai).lower()]
-        return data
+    def urutkan(items):
+        if len(items) <= 1:
+            return items
+        tengah = len(items) // 2
+        return gabung_kiri_kanan(urutkan(items[:tengah]), urutkan(items[tengah:]))
 
-    @staticmethod
-    def hitung_ringkasan(*laporan):
-        """Menghitung total laporan dan jumlah berdasarkan status."""
-        return {
-            "total": len(laporan),
-            "menunggu": sum(x.status == "Menunggu" for x in laporan),
-            "diverifikasi": sum(x.status == "Terverifikasi" for x in laporan),
-        }
+    hasil = urutkan(data)
+    return hasil[::-1] if descending else hasil
 
-    def verifikasi(self, id_laporan):
-        """Mengubah status laporan menjadi Terverifikasi."""
-        data = self.storage.muat_semua()
-        ditemukan = False
-        for item in data:
-            if item.id_laporan == id_laporan:
-                item.status = "Terverifikasi"
-                ditemukan = True
-                break
-        if not ditemukan:
-            raise ValueError("ID laporan tidak ditemukan.")
-        self.storage.simpan_semua(data)
+def filter_reports(reports, **kwargs):
+    """Memfilter laporan dengan atribut fleksibel melalui keyword arguments."""
+    hasil = list(reports)
+    for field, expected in kwargs.items():
+        if expected is None or str(expected).strip() == "":
+            continue
+        hasil = [
+            report for report in hasil
+            if str(report.to_dict().get(field, "")).lower() == str(expected).lower()
+        ]
+    return hasil
+
+def hitung_total(*groups):
+    """Menghitung jumlah item dari satu atau beberapa kelompok data (*args)."""
+    return sum(len(group) for group in groups)
+
+def ringkasan_status(reports):
+    """Menghitung jumlah laporan untuk setiap status."""
+    status_list = ["Menunggu", "Diproses", "Selesai", "Ditolak"]
+    return {status: sum(1 for r in reports if r.status == status)
+            for status in status_list}
