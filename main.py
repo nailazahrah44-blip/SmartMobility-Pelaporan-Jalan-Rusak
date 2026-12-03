@@ -1,9 +1,9 @@
 """Titik masuk aplikasi SMART MOBILITY."""
 import tkinter as tk
-from ui import SmartMobilityApp
+from PIL import Image, ImageTk
+from uploads.ui import SmartMobilityApp
 
 def main():
-    """Membuat jendela utama dan menjalankan aplikasi."""
     root = tk.Tk()
     SmartMobilityApp(root)
     root.mainloop()
