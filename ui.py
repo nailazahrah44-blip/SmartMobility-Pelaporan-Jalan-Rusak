@@ -1,216 +1,390 @@
-"""Antarmuka desktop SMART MOBILITY menggunakan Tkinter."""
+"""Antarmuka desktop SMART MOBILITY menggunakan Tkinter dan ttk."""
+import shutil
 import tkinter as tk
-from tkinter import ttk, messagebox
-from storage import PenyimpananLaporan
-from services import LayananLaporan
-from validation import KATEGORI_VALID
+from pathlib import Path
+from tkinter import ttk, messagebox, filedialog
+from PIL import Image, ImageTk
+
+from uploads.models import Laporan, Admin
+from uploads.storage import ReportStorage
+from uploads.services import (buat_id_laporan, linear_search, merge_sort,
+                      filter_reports, hitung_total, ringkasan_status)
+from tests.validation import validasi_laporan
+
+CATEGORIES = ["Jalan berlubang", "Retak", "Jalan amblas", "Genangan air", "Lainnya"]
+STATUSES = ["Menunggu", "Diproses", "Selesai", "Ditolak"]
 
 class SmartMobilityApp:
-    """Mengatur login, form pelaporan, tabel, pencarian, dan verifikasi."""
+    """Mengatur halaman login, dashboard, form laporan, dan tabel laporan."""
+
     def __init__(self, root):
         self.root = root
-        self.root.title("SMART MOBILITY | Pelaporan Jalan Rusak")
-        self.root.geometry("1120x720")
-        self.root.minsize(950, 620)
-        self.root.configure(bg="#eef2f7")
-        self.layanan = LayananLaporan(PenyimpananLaporan())
-        self.nama_login = ""
-        self.peran = ""
+        self.root.title("SMART MOBILITY - Pelaporan Jalan Rusak")
+        self.root.geometry("1100x700")
+        self.root.minsize(900, 600)
+        self.root.configure(bg="#f2f5f9")
+        self.storage = ReportStorage()
+        try:
+            self.reports = self.storage.load_reports()
+        except ValueError as error:
+            messagebox.showerror("Data bermasalah", str(error))
+            self.reports = []
+        self.current_role = None
+        self.current_name = ""
+        self.current_email = ""
+        self.selected_photo = ""
         self._style()
-        self.tampilkan_login()
+        self.show_login()
 
     def _style(self):
-        """Mengatur gaya komponen ttk agar tampilan lebih konsisten."""
+        """Mengatur tema widget agar tampilan konsisten."""
         style = ttk.Style()
-        style.theme_use("clam")
-        style.configure("Treeview", rowheight=28, font=("Arial", 9))
+        try:
+            style.theme_use("clam")
+        except tk.TclError:
+            pass
+        style.configure("Treeview", rowheight=29, font=("Arial", 9))
         style.configure("Treeview.Heading", font=("Arial", 9, "bold"))
-        style.configure("TButton", padding=7, font=("Arial", 9, "bold"))
+        style.configure("Primary.TButton", font=("Arial", 9, "bold"), padding=7)
 
-    def bersihkan(self):
+    def clear(self):
         """Menghapus seluruh widget pada jendela utama."""
         for widget in self.root.winfo_children():
             widget.destroy()
 
-    def tampilkan_login(self):
-        """Menampilkan halaman login pengguna dan admin."""
-        self.bersihkan()
-        panel = tk.Frame(self.root, bg="white", padx=40, pady=35,
-                         highlightbackground="#d7dee8", highlightthickness=1)
-        panel.place(relx=.5, rely=.5, anchor="center")
-        tk.Label(panel, text="SMART MOBILITY", bg="white", fg="#17365d",
-                 font=("Arial", 22, "bold")).pack(pady=(0, 5))
-        tk.Label(panel, text="Sistem Pelaporan Kerusakan Jalan", bg="white",
-                 fg="#64748b", font=("Arial", 10)).pack(pady=(0, 25))
-        tk.Label(panel, text="Nama pengguna", bg="white").pack(anchor="w")
-        self.ent_user = ttk.Entry(panel, width=38)
-        self.ent_user.pack(pady=(5, 12))
-        tk.Label(panel, text="Kata sandi", bg="white").pack(anchor="w")
-        self.ent_pass = ttk.Entry(panel, width=38, show="*")
-        self.ent_pass.pack(pady=(5, 12))
-        tk.Label(panel, text="Masuk sebagai", bg="white").pack(anchor="w")
+    def show_login(self):
+        """Menampilkan halaman login admin atau masuk sebagai pengguna."""
+        self.clear()
+        wrapper = tk.Frame(self.root, bg="#f2f5f9")
+        wrapper.pack(expand=True, fill="both")
+        card = tk.Frame(wrapper, bg="white", padx=38, pady=32,
+                        highlightbackground="#dce3ed", highlightthickness=1)
+        card.place(relx=0.5, rely=0.5, anchor="center")
+        tk.Label(card, text="SMART MOBILITY", bg="white", fg="#173b67",
+                 font=("Arial", 23, "bold")).pack(pady=(0, 5))
+        tk.Label(card, text="Sistem Pelaporan Jalan Rusak Berbasis Geolokasi",
+                 bg="white", fg="#667085", font=("Arial", 9)).pack(pady=(0, 22))
+
         self.role_var = tk.StringVar(value="Pengguna")
-        ttk.Combobox(panel, textvariable=self.role_var,
-                     values=["Pengguna", "Admin"], state="readonly",
-                     width=35).pack(pady=(5, 18))
-        ttk.Button(panel, text="MASUK", command=self.proses_login).pack(fill="x")
-        tk.Label(panel, text="Demo admin: admin / admin123",
-                 bg="white", fg="#64748b", font=("Arial", 8)).pack(pady=(15, 0))
+        role_box = ttk.Combobox(card, textvariable=self.role_var,
+                                values=["Pengguna", "Admin"], state="readonly", width=34)
+        role_box.pack(fill="x", pady=5)
+        role_box.bind("<<ComboboxSelected>>", lambda event: self._toggle_login_fields())
 
-    def proses_login(self):
-        """Memeriksa kredensial admin atau login pengguna."""
-        nama, sandi = self.ent_user.get().strip(), self.ent_pass.get()
-        peran = self.role_var.get()
-        if not nama or not sandi:
-            messagebox.showwarning("Validasi", "Nama pengguna dan kata sandi wajib diisi.")
-            return
-        if peran == "Admin" and not (nama == "admin" and sandi == "admin123"):
-            messagebox.showerror("Login gagal", "Akun admin tidak sesuai.")
-            return
-        self.nama_login, self.peran = nama, peran
-        self.tampilkan_dashboard()
+        self.name_entry = self._field(card, "Nama pengguna")
+        self.email_entry = self._field(card, "Email")
+        self.password_entry = self._field(card, "Password", show="*")
+        self.login_hint = tk.Label(card, text="Pengguna cukup mengisi nama dan email.",
+                                   bg="white", fg="#667085", font=("Arial", 8))
+        self.login_hint.pack(anchor="w", pady=(2, 12))
+        ttk.Button(card, text="Masuk", style="Primary.TButton",
+                   command=self.login).pack(fill="x")
+        self._toggle_login_fields()
 
-    def tampilkan_dashboard(self):
-        """Menyusun form laporan dan tabel data."""
-        self.bersihkan()
-        header = tk.Frame(self.root, bg="#17365d", padx=20, pady=15)
-        header.pack(fill="x")
-        tk.Label(header, text="SMART MOBILITY", bg="#17365d", fg="white",
-                 font=("Arial", 18, "bold")).pack(side="left")
-        tk.Label(header, text=f"{self.nama_login} | {self.peran}",
-                 bg="#17365d", fg="white").pack(side="right")
-        ttk.Button(header, text="Keluar", command=self.tampilkan_login).pack(side="right", padx=15)
+    def _field(self, parent, label, show=None):
+        """Membuat label dan kolom input pada form login."""
+        tk.Label(parent, text=label, bg="white", fg="#344054",
+                 font=("Arial", 9, "bold")).pack(anchor="w", pady=(8, 3))
+        entry = ttk.Entry(parent, width=38, show=show)
+        entry.pack(fill="x")
+        return entry
 
-        body = tk.Frame(self.root, bg="#eef2f7", padx=18, pady=15)
-        body.pack(fill="both", expand=True)
-        form = tk.LabelFrame(body, text="Form Pelaporan Jalan Rusak",
-                             bg="white", padx=12, pady=10)
-        form.pack(fill="x")
-        self.entries = {}
-        labels = [("nama", "Nama pelapor"), ("email", "Email"),
-                  ("kategori", "Kategori kerusakan"), ("lokasi", "Lokasi"),
-                  ("deskripsi", "Deskripsi")]
-        for index, (key, label) in enumerate(labels):
-            row, col = divmod(index, 3)
-            cell = tk.Frame(form, bg="white")
-            cell.grid(row=row, column=col, sticky="ew", padx=7, pady=5)
-            tk.Label(cell, text=label, bg="white", fg="#334155").pack(anchor="w")
-            if key == "kategori":
-                widget = ttk.Combobox(cell, values=KATEGORI_VALID, state="readonly")
-                widget.set(KATEGORI_VALID[0])
-            elif key == "deskripsi":
-                widget = ttk.Entry(cell)
+    def _toggle_login_fields(self):
+        """Menyesuaikan kolom login berdasarkan peran yang dipilih."""
+        is_admin = self.role_var.get() == "Admin"
+        self.name_entry.configure(state="disabled" if is_admin else "normal")
+        self.password_entry.configure(state="normal" if is_admin else "disabled")
+        self.login_hint.configure(
+            text="Akun admin: admin@smartmobility.com / admin123"
+            if is_admin else "Pengguna cukup mengisi nama dan email."
+        )
+
+    def login(self):
+        """Memeriksa login lalu membuka dashboard."""
+        role = self.role_var.get()
+        email = self.email_entry.get().strip()
+        if role == "Admin":
+            if email == "admin@smartmobility.com" and self.password_entry.get() == "admin123":
+                admin = Admin()
+                self.current_role, self.current_name, self.current_email = "Admin", admin.nama, admin.email
             else:
-                widget = ttk.Entry(cell)
-            widget.pack(fill="x", pady=(3, 0))
-            self.entries[key] = widget
-        for col in range(3):
-            form.grid_columnconfigure(col, weight=1)
-        if self.peran == "Pengguna":
-            self.entries["nama"].insert(0, self.nama_login)
+                messagebox.showerror("Login gagal", "Email atau password admin salah.")
+                return
         else:
-            ttk.Label(form, text="Admin dapat memverifikasi laporan pada tabel.",
-                      background="white", foreground="#64748b").grid(
-                          row=2, column=0, columnspan=3, sticky="w", padx=7, pady=4)
-        actions = tk.Frame(body, bg="#eef2f7")
-        actions.pack(fill="x", pady=10)
-        ttk.Button(actions, text="Kirim Laporan", command=self.kirim_laporan).pack(side="left")
-        ttk.Button(actions, text="Bersihkan Form", command=self.bersihkan_form).pack(side="left", padx=8)
-        if self.peran == "Admin":
-            ttk.Button(actions, text="Verifikasi Laporan Terpilih",
-                       command=self.verifikasi_pilihan).pack(side="left", padx=8)
+            nama = self.name_entry.get().strip()
+            try:
+                if not nama:
+                    raise ValueError("Nama wajib diisi.")
+                from tests.validation import validasi_email
+                validasi_email(email)
+            except ValueError as error:
+                messagebox.showerror("Input tidak valid", str(error))
+                return
+            self.current_role, self.current_name, self.current_email = "Pengguna", nama, email
+        self.show_dashboard()
 
-        searchbar = tk.Frame(body, bg="#eef2f7")
-        searchbar.pack(fill="x", pady=(4, 8))
-        tk.Label(searchbar, text="Cari ID / nama / kategori / lokasi:",
-                 bg="#eef2f7").pack(side="left")
+    def show_dashboard(self):
+        """Menampilkan dashboard dan daftar laporan."""
+        self.clear()
+        header = tk.Frame(self.root, bg="#173b67", padx=22, pady=16)
+        header.pack(fill="x")
+        tk.Label(header, text="SMART MOBILITY", bg="#173b67", fg="white",
+                 font=("Arial", 17, "bold")).pack(side="left")
+        tk.Label(header, text=f"{self.current_name}  |  {self.current_role}",
+                 bg="#173b67", fg="white", font=("Arial", 9)).pack(side="right")
+        body = tk.Frame(self.root, bg="#f2f5f9", padx=20, pady=18)
+        body.pack(fill="both", expand=True)
+
+        stats = tk.Frame(body, bg="#f2f5f9")
+        stats.pack(fill="x", pady=(0, 14))
+        summary = ringkasan_status(self.reports)
+        for title, value in [("Total laporan", hitung_total(self.reports)),
+                             ("Menunggu", summary["Menunggu"]),
+                             ("Diproses", summary["Diproses"]),
+                             ("Selesai", summary["Selesai"])]:
+            box = tk.Frame(stats, bg="white", padx=16, pady=11,
+                           highlightbackground="#e1e7ef", highlightthickness=1)
+            box.pack(side="left", fill="x", expand=True, padx=(0, 8))
+            tk.Label(box, text=title, bg="white", fg="#667085",
+                     font=("Arial", 9)).pack(anchor="w")
+            tk.Label(box, text=str(value), bg="white", fg="#173b67",
+                     font=("Arial", 19, "bold")).pack(anchor="w")
+
+        toolbar = tk.Frame(body, bg="#f2f5f9")
+        toolbar.pack(fill="x", pady=(0, 10))
+        if self.current_role == "Pengguna":
+            ttk.Button(toolbar, text="+ Buat Laporan", style="Primary.TButton",
+                       command=self.show_report_form).pack(side="left")
+        else:
+            ttk.Button(
+                toolbar,
+                text="Lihat Foto",
+                command=self.view_photo
+            ).pack(side="left")
+
+            ttk.Button(
+                toolbar,
+                text="Ubah Status",
+                command=self.update_status
+            ).pack(side="left", padx=6)
+
+            ttk.Button(
+                toolbar,
+                text="Hapus Laporan",
+                command=self.delete_report
+            ).pack(side="left")
+
+        ttk.Button(toolbar, text="Muat Ulang", command=self.refresh_table).pack(side="right")
+        ttk.Button(toolbar, text="Keluar", command=self.show_login).pack(side="right", padx=6)
+
+        search_frame = tk.Frame(body, bg="#f2f5f9")
+        search_frame.pack(fill="x", pady=(0, 8))
+        tk.Label(search_frame, text="Cari:", bg="#f2f5f9").pack(side="left")
         self.search_var = tk.StringVar()
-        ttk.Entry(searchbar, textvariable=self.search_var, width=32).pack(side="left", padx=8)
-        ttk.Button(searchbar, text="Cari", command=self.tampilkan_data).pack(side="left")
-        ttk.Button(searchbar, text="Reset", command=self.reset_pencarian).pack(side="left", padx=5)
-        tk.Label(searchbar, text="Urutkan:", bg="#eef2f7").pack(side="left", padx=(20, 5))
-        self.sort_var = tk.StringVar(value="tanggal")
-        ttk.Combobox(searchbar, textvariable=self.sort_var, state="readonly",
-                     values=["tanggal", "nama_pelapor", "kategori", "lokasi", "status"],
-                     width=17).pack(side="left")
-        ttk.Button(searchbar, text="Terapkan", command=self.tampilkan_data).pack(side="left", padx=5)
+        search_entry = ttk.Entry(search_frame, textvariable=self.search_var, width=28)
+        search_entry.pack(side="left", padx=7)
+        search_entry.bind("<KeyRelease>", lambda event: self.refresh_table())
+        self.search_field = tk.StringVar(value="Semua kolom")
+        ttk.Combobox(search_frame, textvariable=self.search_field,
+                     values=["Semua kolom", "ID", "Nama", "Kategori", "Lokasi"],
+                     state="readonly", width=15).pack(side="left")
+        self.search_field.trace_add("write", lambda *_: self.refresh_table())
+
+        tk.Label(search_frame, text="Urutkan:", bg="#f2f5f9").pack(side="left", padx=(18, 5))
+        self.sort_field = tk.StringVar(value="ID")
+        ttk.Combobox(search_frame, textvariable=self.sort_field,
+                     values=["ID", "Nama", "Kategori", "Lokasi", "Status"],
+                     state="readonly", width=13).pack(side="left")
+        self.sort_field.trace_add("write", lambda *_: self.refresh_table())
+        self.sort_desc = tk.BooleanVar(value=False)
+        ttk.Checkbutton(search_frame, text="Z-A / Terbesar", variable=self.sort_desc,
+                        command=self.refresh_table).pack(side="left", padx=7)
 
         table_frame = tk.Frame(body, bg="white")
         table_frame.pack(fill="both", expand=True)
-        columns = ("id", "nama", "kategori", "lokasi", "status", "tanggal")
+        columns = ("id", "nama", "kategori", "lokasi", "deskripsi", "status")
         self.tree = ttk.Treeview(table_frame, columns=columns, show="headings")
-        headings = {"id": "ID Laporan", "nama": "Nama Pelapor",
-                    "kategori": "Kategori", "lokasi": "Lokasi",
-                    "status": "Status", "tanggal": "Tanggal"}
-        widths = {"id": 100, "nama": 150, "kategori": 150,
-                  "lokasi": 240, "status": 120, "tanggal": 140}
+        headings = {"id": "ID", "nama": "Pelapor", "kategori": "Kategori",
+                    "lokasi": "Lokasi", "deskripsi": "Deskripsi", "status": "Status"}
+        widths = {"id": 75, "nama": 130, "kategori": 130, "lokasi": 170,
+                  "deskripsi": 300, "status": 100}
         for col in columns:
             self.tree.heading(col, text=headings[col])
-            self.tree.column(col, width=widths[col], anchor="w")
-        scroll = ttk.Scrollbar(table_frame, orient="vertical", command=self.tree.yview)
-        self.tree.configure(yscrollcommand=scroll.set)
-        self.tree.pack(side="left", fill="both", expand=True)
-        scroll.pack(side="right", fill="y")
-        self.summary = tk.Label(body, text="", bg="#eef2f7",
-                                fg="#334155", font=("Arial", 9, "bold"))
-        self.summary.pack(anchor="w", pady=(8, 0))
-        self.tampilkan_data()
+            self.tree.column(col, width=widths[col], minwidth=65)
+        yscroll = ttk.Scrollbar(table_frame, orient="vertical", command=self.tree.yview)
+        xscroll = ttk.Scrollbar(table_frame, orient="horizontal", command=self.tree.xview)
+        self.tree.configure(yscrollcommand=yscroll.set, xscrollcommand=xscroll.set)
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        yscroll.grid(row=0, column=1, sticky="ns")
+        xscroll.grid(row=1, column=0, sticky="ew")
+        table_frame.rowconfigure(0, weight=1)
+        table_frame.columnconfigure(0, weight=1)
+        self.refresh_table()
 
-    def bersihkan_form(self):
-        """Mengosongkan kolom input laporan."""
-        for key, widget in self.entries.items():
-            if key == "kategori":
-                widget.set(KATEGORI_VALID[0])
-            else:
-                widget.delete(0, tk.END)
-
-    def kirim_laporan(self):
-        """Mengambil input, menjalankan validasi, lalu menyimpan laporan."""
-        try:
-            values = {key: widget.get() for key, widget in self.entries.items()}
-            self.layanan.buat_laporan(**values)
-            messagebox.showinfo("Berhasil", "Laporan berhasil disimpan.")
-            self.bersihkan_form()
-            self.tampilkan_data()
-        except ValueError as error:
-            messagebox.showerror("Input tidak valid", str(error))
-        except (OSError, ValueError) as error:
-            messagebox.showerror("Penyimpanan gagal", str(error))
-
-    def tampilkan_data(self):
-        """Menampilkan hasil pencarian dan sorting ke tabel."""
-        try:
-            data = self.layanan.cari_laporan(self.search_var.get())
-            key = self.sort_var.get()
-            data = self.layanan.merge_sort(data, key=key)
-            for item in self.tree.get_children():
-                self.tree.delete(item)
-            for item in data:
-                self.tree.insert("", "end", iid=item.id_laporan,
-                                 values=(item.id_laporan, item.nama_pelapor,
-                                         item.kategori, item.lokasi,
-                                         item.status, item.tanggal))
-            ringkasan = self.layanan.hitung_ringkasan(*self.layanan.semua_laporan())
-            self.summary.config(text=f"Total: {ringkasan['total']}   |   "
-                                     f"Menunggu: {ringkasan['menunggu']}   |   "
-                                     f"Terverifikasi: {ringkasan['diverifikasi']}")
-        except (OSError, ValueError) as error:
-            messagebox.showerror("Kesalahan data", str(error))
-
-    def reset_pencarian(self):
-        """Menghapus kata kunci dan memuat ulang tabel."""
-        self.search_var.set("")
-        self.tampilkan_data()
-
-    def verifikasi_pilihan(self):
-        """Memverifikasi baris terpilih; hanya tersedia untuk admin."""
-        pilihan = self.tree.selection()
-        if not pilihan:
-            messagebox.showwarning("Pilih laporan", "Pilih satu laporan pada tabel.")
+    def refresh_table(self):
+        """Memperbarui isi tabel sesuai kata kunci dan pilihan sorting."""
+        if not hasattr(self, "tree") or not self.tree.winfo_exists():
             return
+        for item in self.tree.get_children():
+            self.tree.delete(item)
+        field_map = {"ID": "id", "Nama": "nama", "Kategori": "kategori", "Lokasi": "lokasi"}
+        field = field_map.get(self.search_field.get(), "all")
+        filtered = linear_search(self.reports, self.search_var.get(), field)
+        # Keyword argument digunakan agar parameter pengurutan terbaca jelas.
+        sorted_data = merge_sort(filtered, key=field_map.get(self.sort_field.get(), self.sort_field.get().lower()),
+                                 descending=self.sort_desc.get())
+        if self.current_role == "Pengguna":
+            sorted_data = filter_reports(sorted_data, email=self.current_email)
+        for report in sorted_data:
+            self.tree.insert("", "end", iid=report.id_laporan,
+                             values=(report.id_laporan, report.nama, report.kategori,
+                                     report.lokasi, report.deskripsi, report.status))
+
+    def show_report_form(self):
+        """Membuka jendela form untuk membuat laporan baru."""
+        win = tk.Toplevel(self.root)
+        win.title("Buat Laporan Jalan Rusak")
+        win.geometry("500x590")
+        win.transient(self.root)
+        win.grab_set()
+        frame = tk.Frame(win, padx=22, pady=18)
+        frame.pack(fill="both", expand=True)
+
+        entries = {}
+        for label, key in [("Nama", "nama"), ("Email", "email"),
+                           ("Lokasi", "lokasi")]:
+            tk.Label(frame, text=label).pack(anchor="w", pady=(7, 2))
+            entry = ttk.Entry(frame)
+            entry.pack(fill="x")
+            entries[key] = entry
+        entries["nama"].insert(0, self.current_name)
+        entries["email"].insert(0, self.current_email)
+
+        tk.Label(frame, text="Jenis kerusakan").pack(anchor="w", pady=(8, 2))
+        category = tk.StringVar(value=CATEGORIES[0])
+        ttk.Combobox(frame, textvariable=category, values=CATEGORIES,
+                     state="readonly").pack(fill="x")
+
+        tk.Label(frame, text="Deskripsi").pack(anchor="w", pady=(8, 2))
+        description = tk.Text(frame, height=5, wrap="word")
+        description.pack(fill="x")
+
+        photo_label = tk.Label(frame, text="Belum ada foto", fg="#667085")
+        photo_label.pack(anchor="w", pady=6)
+        photo_path = {"value": ""}
+
+        def choose_photo():
+            """Memilih foto dan menyalinnya ke folder uploads."""
+            path = filedialog.askopenfilename(
+                title="Pilih foto kerusakan",
+                filetypes=[("File gambar", "*.png *.jpg *.jpeg *.gif"), ("Semua file", "*.*")]
+            )
+            if path:
+                photo_path["value"] = path
+                photo_label.config(text=Path(path).name)
+
+        ttk.Button(frame, text="Pilih Foto", command=choose_photo).pack(anchor="w", pady=4)
+
+        def submit():
+            """Memvalidasi, menyimpan foto, lalu menambahkan laporan ke CSV."""
+            nama, email = entries["nama"].get().strip(), entries["email"].get().strip()
+            lokasi = entries["lokasi"].get().strip()
+            deskripsi = description.get("1.0", "end").strip()
+            try:
+                validasi_laporan(nama, email, category.get(), lokasi, deskripsi)
+                foto_simpan = ""
+                if photo_path["value"]:
+                    uploads = Path("uploads")
+                    uploads.mkdir(exist_ok=True)
+                    source = Path(photo_path["value"])
+                    destination = uploads / f"{buat_id_laporan(self.reports)}_{source.name}"
+                    shutil.copy2(source, destination)
+                    foto_simpan = str(destination)
+                report = Laporan(buat_id_laporan(self.reports), nama, email,
+                                 category.get(), lokasi, deskripsi, foto_simpan)
+                self.storage.append_report(report)
+                self.reports.append(report)
+                win.destroy()
+                self.show_dashboard()
+                messagebox.showinfo("Berhasil", "Laporan berhasil disimpan.")
+            except (ValueError, OSError) as error:
+                messagebox.showerror("Gagal menyimpan", str(error))
+
+        ttk.Button(frame, text="Kirim Laporan", style="Primary.TButton",
+                   command=submit).pack(fill="x", pady=(14, 0))
+
+    def _selected_report(self):
+        """Mengambil objek laporan yang sedang dipilih pada tabel."""
+        selected = self.tree.selection()
+        if not selected:
+            messagebox.showwarning("Pilih data", "Pilih salah satu laporan pada tabel.")
+            return None
+        report_id = selected[0]
+        return next((r for r in self.reports if r.id_laporan == report_id), None)
+
+    def update_status(self):
+        """Mengubah status laporan terpilih khusus untuk admin."""
+        report = self._selected_report()
+        if report is None:
+            return
+        win = tk.Toplevel(self.root)
+        win.title("Ubah Status Laporan")
+        win.geometry("320x170")
+        win.transient(self.root)
+        win.grab_set()
+        tk.Label(win, text=f"Status untuk {report.id_laporan}").pack(pady=(18, 8))
+        status = tk.StringVar(value=report.status)
+        ttk.Combobox(win, textvariable=status, values=STATUSES,
+                     state="readonly").pack(fill="x", padx=22)
+
+        def save():
+            report.status = status.get()
+            self.storage.save_reports(self.reports)
+            win.destroy()
+            self.show_dashboard()
+
+        ttk.Button(win, text="Simpan", command=save).pack(pady=15)
+
+    def delete_report(self):
+        """Menghapus laporan terpilih dan memperbarui file CSV."""
+        report = self._selected_report()
+        if report and messagebox.askyesno("Konfirmasi", f"Hapus laporan {report.id_laporan}?"):
+            self.reports.remove(report)
+            self.storage.save_reports(self.reports)
+            self.show_dashboard()
+    def view_photo(self):
+        """Menampilkan foto bukti kerusakan dari laporan yang dipilih."""
+        report = self._selected_report()
+
+        if report is None:
+            return
+
+        if not report.foto:
+            messagebox.showinfo(
+                "Foto tidak tersedia",
+                "Laporan ini tidak memiliki foto."
+            )
+            return
+
         try:
-            self.layanan.verifikasi(pilihan[0])
-            messagebox.showinfo("Berhasil", "Status laporan diperbarui.")
-            self.tampilkan_data()
-        except (OSError, ValueError) as error:
-            messagebox.showerror("Gagal", str(error))
+            image = Image.open(report.foto)
+            image.thumbnail((600, 450))
+
+            window = tk.Toplevel(self.root)
+            window.title(f"Foto Laporan {report.id_laporan}")
+            window.geometry("650x520")
+
+            photo = ImageTk.PhotoImage(image)
+
+            label = tk.Label(window, image=photo)
+            label.image = photo
+            label.pack(expand=True)
+
+        except FileNotFoundError:
+            messagebox.showerror(
+                "Foto tidak ditemukan",
+                "File foto tidak ditemukan di folder uploads."
+            )
+
+        except Exception as error:
+            messagebox.showerror("Gagal membuka foto", str(error))
