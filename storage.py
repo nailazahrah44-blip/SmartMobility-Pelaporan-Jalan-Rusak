@@ -1,50 +1,56 @@
-"""Pengelolaan penyimpanan permanen laporan dalam format CSV."""
+"""Modul untuk penyimpanan permanen data laporan dalam format CSV."""
 import csv
 from pathlib import Path
-from models import Laporan
+from uploads.models import Laporan
 
-FIELDNAMES = ["id_laporan", "nama_pelapor", "email", "kategori",
-              "lokasi", "deskripsi", "status", "tanggal"]
+FIELDNAMES = ["id", "nama", "email", "kategori", "lokasi",
+              "deskripsi", "foto", "status"]
 
-class PenyimpananLaporan:
-    """Membaca dan menulis data laporan menggunakan context manager."""
+class ReportStorage:
+    """Mengelola proses baca dan tulis file CSV."""
+
     def __init__(self, file_path="data/laporan.csv"):
         self.file_path = Path(file_path)
         self.file_path.parent.mkdir(parents=True, exist_ok=True)
-        self._siapkan_file()
+        self._pastikan_file()
 
-    def _siapkan_file(self):
-        """Membuat file dan header hanya jika file belum tersedia (mode x)."""
-        try:
+    def _pastikan_file(self):
+        """Membuat file dan header jika file belum tersedia."""
+        if not self.file_path.exists():
             with open(self.file_path, "x", newline="", encoding="utf-8") as file:
                 writer = csv.DictWriter(file, fieldnames=FIELDNAMES)
                 writer.writeheader()
-        except FileExistsError:
-            pass
 
-    def muat_semua(self):
-        """Memuat seluruh laporan; file kosong atau rusak ditangani pemanggil."""
+    def load_reports(self):
+        """Membaca semua laporan; file hilang atau rusak ditangani dengan aman."""
         try:
             with open(self.file_path, "r", newline="", encoding="utf-8") as file:
                 reader = csv.DictReader(file)
-                if reader.fieldnames != FIELDNAMES:
+                if reader.fieldnames is None or not set(FIELDNAMES).issubset(reader.fieldnames):
                     raise ValueError("Struktur file CSV tidak sesuai.")
-                return [Laporan(**row) for row in reader]
+                reports = []
+                for row in reader:
+                    if not row.get("id") or not row.get("nama"):
+                        continue
+                    reports.append(Laporan.from_dict(row))
+                return reports
         except FileNotFoundError:
-            self._siapkan_file()
+            self._pastikan_file()
             return []
-        except (csv.Error, TypeError) as error:
-            raise ValueError(f"Data CSV tidak dapat dibaca: {error}") from error
+        except (csv.Error, UnicodeDecodeError, KeyError, ValueError) as error:
+            raise ValueError(f"File laporan tidak dapat dibaca: {error}") from error
 
-    def tambah(self, laporan):
-        """Menambahkan satu laporan baru dengan mode append."""
-        with open(self.file_path, "a", newline="", encoding="utf-8") as file:
-            writer = csv.DictWriter(file, fieldnames=FIELDNAMES)
-            writer.writerow(laporan.to_dict())
-
-    def simpan_semua(self, daftar_laporan):
-        """Menulis ulang seluruh data setelah perubahan status (mode write)."""
+    def save_reports(self, reports):
+        """Menulis ulang seluruh data laporan agar perubahan tersimpan permanen."""
         with open(self.file_path, "w", newline="", encoding="utf-8") as file:
             writer = csv.DictWriter(file, fieldnames=FIELDNAMES)
             writer.writeheader()
-            writer.writerows(item.to_dict() for item in daftar_laporan)
+            for report in reports:
+                writer.writerow(report.to_dict())
+
+    def append_report(self, report):
+        """Menambahkan satu laporan baru menggunakan mode append."""
+        self._pastikan_file()
+        with open(self.file_path, "a", newline="", encoding="utf-8") as file:
+            writer = csv.DictWriter(file, fieldnames=FIELDNAMES)
+            writer.writerow(report.to_dict())
